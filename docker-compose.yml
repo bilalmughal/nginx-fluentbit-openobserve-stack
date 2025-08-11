@@ -1,0 +1,85 @@
+name: logging-infra
+
+services:
+  nginx:
+    image: nginx:alpine
+    container_name: nginx
+    ports:
+      - 127.0.0.1:8080:80
+    volumes:
+      - ./data/logs:/var/log/nginx
+      - ./config/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./config/html:/usr/share/nginx/html:ro
+    restart: always
+    depends_on:
+      - postgres
+
+  postgres:
+    image: postgres:17
+    container_name: postgres
+    ports:
+      - 127.0.0.1:5432:5432
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=test1234
+      - POSTGRES_DB=openobserve
+    restart: always
+
+  openobserve:
+    image: openobserve/openobserve:v0.15.0-rc5
+    container_name: openobserve
+    ports:
+      - 127.0.0.1:5080:5080
+    volumes:
+      - ./data/openobserve:/data
+    environment:
+      - ZO_META_STORE=postgres
+      - ZO_COMPACT_DATA_RETENTION_DAYS=14
+      - ZO_ROOT_USER_EMAIL=test@mirzabilal.com
+      - ZO_ROOT_USER_PASSWORD=test1234
+      - ZO_META_POSTGRES_DSN=postgres://postgres:test1234@postgres:5432/openobserve?sslmode=disable
+      # - ZO_S3_PROVIDER="aws"
+      # - ZO_S3_BUCKET_NAME="openobserve-data"
+      # - ZO_S3_REGION_NAME="us-east-1"
+
+  fluent-bit:
+    image: fluent/fluent-bit:4.0.7
+    container_name: fluent-bit
+    volumes:
+      - ./data/logs:/var/log/host:ro
+      - ./data/logs/fluentbit-out:/fluentbit-out
+      - ./data/logs/fluentbit-out/fluentbit-db:/fluentbit-db
+      - ./config/fluent-bit.conf:/fluent-bit/etc/fluent-bit.conf:ro
+      - ./config/parsers.conf:/fluent-bit/etc/parsers.conf:ro
+      - ./config/scripts:/fluent-bit/etc/scripts:ro
+    restart: always
+    environment:
+      - OPENOBSERVE_API_USERNAME=test@mirzabilal.com
+      - OPENOBSERVE_API_PASSWORD=D7qiwvV5Hvwz294i
+
+  logrotate:
+    image: vegardit/traefik-logrotate:latest
+    volumes:
+      - ./data/logs:/var/log/traefik:rw # folder containing access.log file
+    environment:
+      TZ: "UTC"
+      # all environment variables are optional and show the default values:
+      LOGROTATE_LOGS: "/var/log/traefik/*.log" # log files to rotate, directory must match volume mount
+      LOGROTATE_TRIGGER_INTERVAL: daily  # rotate daily, must be one of: daily, weekly, monthly, yearly
+      LOGROTATE_TRIGGER_SIZE: 10M        # rotate if log file size reaches 50MB
+      LOGROTATE_MAX_BACKUPS: 14          # keep 14 backup copies per rotated log file
+      LOGROTATE_START_INDEX: 1           # first rotated file is called access.1.log
+      LOGROTATE_FILE_MODE: 0644          # file mode of the rotated file
+      LOGROTATE_FILE_USER: root          # owning user of the rotated file
+      LOGROTATE_FILE_GROUP: root         # owning group of the rotated file
+      # CRON_SCHEDULE: "* * * * *"
+      CRON_LOG_LEVEL: 8                  # see https://unix.stackexchange.com/a/414010/378036
+      # command to determine the id of the container running Traefik:
+      # TRAEFIK_CONTAINER_ID_COMMAND: docker ps --no-trunc --quiet --filter label=org.opencontainers.image.title=Traefik
+    deploy:
+      restart_policy:
+        condition: on-failure
+        delay: 5s
+  
